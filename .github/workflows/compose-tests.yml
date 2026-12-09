@@ -48,4 +48,12 @@ jobs:
       - run: npm ci
       - run: npm run test:tc
         env:
-          DEBUG: testcontainers*
+          DEBUG: testcontainers
+
+  testcontainers-in-container:
+    runs-on: ubuntu-latest
+    container: node:24
+    steps:
+      - uses: actions/checkout@v7
+      - run: npm ci
+      - run: npm run test:tc
