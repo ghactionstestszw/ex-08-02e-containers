@@ -30,5 +30,5 @@ after(async () => {
 
 it('talks to throwaway PostgreSQL and Redis containers', async () => {
   assert.deepEqual(await app.healthCheck(), { postgres: 'ok', redis: 'ok' });
-  assert.equal((await app.listUsers())[0].username, 'bob');
+  assert.equal((await app.listUsers())[0].username, 'alice');
 });
