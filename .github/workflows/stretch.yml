@@ -1,0 +1,137 @@
+name: Stretch services
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  services:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        pg-version: ['17', '18']
+    services:
+      postgres:
+        image: postgres:${{ matrix.pg-version }}
+        env:
+          POSTGRES_USER: testuser
+          POSTGRES_PASSWORD: testpass
+          POSTGRES_DB: testdb
+        ports:
+          - 5432
+        # --shm-size: bigger shared memory
+        # --tmpfs: data directory in RAM
+        options: >-
+          --health-cmd="pg_isready -U testuser"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=5
+          --shm-size=256mb
+          --tmpfs /var/lib/postgresql
+      redis:
+        image: redis:8-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd="redis-cli ping"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=5
+      elasticsearch:
+        image: elasticsearch:9.5.7
+        env:
+          discovery.type: single-node
+          xpack.security.enabled: 'false'
+          ES_JAVA_OPTS: -Xms512m -Xmx512m
+        ports:
+          - 9200:9200
+        options: >-
+          --health-cmd="curl -fs http://localhost:9200/_cluster/health"
+          --health-interval=10s
+          --health-retries=20
+      etcd:
+        image: quay.io/coreos/etcd:v3.6.17
+        entrypoint: etcd
+        command: >-
+          --listen-client-urls http://0.0.0.0:2379
+          --advertise-client-urls http://0.0.0.0:2379
+        ports:
+          - 2379:2379
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Schema
+        run: psql -v ON_ERROR_STOP=1 -f src/schema.sql
+        env:
+          PGHOST: localhost
+          PGPORT: ${{ job.services.postgres.ports['5432'] }}
+          PGUSER: testuser
+          PGPASSWORD: testpass
+          PGDATABASE: testdb
+      - name: Tests
+        run: npm test
+        env:
+          DATABASE_URL: postgresql://testuser:testpass@localhost:${{ job.services.postgres.ports['5432'] }}/testdb
+          REDIS_URL: redis://localhost:6379
+      - run: psql -tAc "show server_version" "postgresql://testuser:testpass@localhost:${{ job.services.postgres.ports['5432'] }}/testdb"
+      - run: curl -fs localhost:9200
+      - name: Wait for etcd
+        run: curl --fail --silent --retry 10 --retry-delay 2 --retry-all-errors http://localhost:2379/health
+
+  etcd-no-command:
+    runs-on: ubuntu-latest
+    services:
+      etcd:
+        image: quay.io/coreos/etcd:v3.6.17
+        entrypoint: etcd
+        ports:
+          - 2379:2379
+    steps:
+      - name: Wait for etcd
+        run: curl --fail --silent --retry 10 --retry-delay 2 --retry-all-errors http://localhost:2379/health
+
+  alpine:
+    runs-on: ubuntu-latest
+    container: node:24-alpine
+    services:
+      db:
+        image: postgres:18
+        env:
+          POSTGRES_USER: app
+          POSTGRES_PASSWORD: secret
+          POSTGRES_DB: myapp_test
+        options: >-
+          --health-cmd="pg_isready -U app"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=5
+      cache:
+        image: redis:8-alpine
+        options: >-
+          --health-cmd="redis-cli ping"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=5
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install psql (apt-get, breaks on Alpine)
+        continue-on-error: true
+        run: apt-get update && apt-get install -y postgresql-client
+      - name: Install psql (apk)
+        run: apk add --no-cache postgresql-client
+      - name: Init database
+        run: psql -h db -U app -d myapp_test -v ON_ERROR_STOP=1 -f src/schema.sql
+        env:
+          PGPASSWORD: secret
+      - run: npm ci
+      - run: npm test
+        env:
+          DATABASE_URL: postgresql://app:secret@db:5432/myapp_test
+          REDIS_URL: redis://cache:6379
