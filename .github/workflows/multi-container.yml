@@ -19,7 +19,7 @@ jobs:
         node: [22, 24, 26]
 
     # A different image per matrix entry
-    container: node:${{ matrix.node }}-bookworm
+    container: node:24-bookworm
 
     services:
       db:

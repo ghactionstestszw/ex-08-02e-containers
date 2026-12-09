@@ -57,5 +57,5 @@ jobs:
       - name: Run tests
         run: npm test
         env:
-          DATABASE_URL: postgresql://app:secret@db:5432/myapp_test
+          DATABASE_URL: postgresql://app:secret@localhost:5432/myapp_test
           REDIS_URL: redis://cache:6379
