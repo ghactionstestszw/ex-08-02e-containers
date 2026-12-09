@@ -1,0 +1,61 @@
+name: Job Container with Services
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test-in-container:
+    runs-on: ubuntu-latest
+
+    # The whole job runs inside node:24
+    container: node:24
+
+    # No `ports:` — the job container and the services share one Docker network
+    # and reach each other by service name (db, cache)
+    services:
+      db:
+        image: postgres:18
+        env:
+          POSTGRES_USER: app
+          POSTGRES_PASSWORD: secret
+          POSTGRES_DB: myapp_test
+        options: >-
+          --health-cmd="pg_isready -U app"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=5
+
+      cache:
+        image: redis:8-alpine
+        options: >-
+          --health-cmd="redis-cli ping"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=5
+
+    steps:
+      - uses: actions/checkout@v7
+
+      # node:24 has no psql
+      - name: Install psql
+        run: apt-get update && apt-get install -y postgresql-client
+
+      # Host is 'db' (service name), not 'localhost'
+      - name: Init database
+        run: psql -h db -U app -d myapp_test -v ON_ERROR_STOP=1 -f src/schema.sql
+        env:
+          PGPASSWORD: secret
+
+      - run: npm ci
+
+      - name: Run tests
+        run: npm test
+        env:
+          DATABASE_URL: postgresql://app:secret@db:5432/myapp_test
+          REDIS_URL: redis://cache:6379

@@ -1,0 +1,77 @@
+name: Multi-container Matrix
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test-multi-version:
+    runs-on: ubuntu-latest
+
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [22, 24, 26]
+
+    # A different image per matrix entry
+    container: node:${{ matrix.node }}-bookworm
+
+    services:
+      db:
+        image: postgres:18
+        env:
+          POSTGRES_USER: app
+          POSTGRES_PASSWORD: secret
+          POSTGRES_DB: myapp_test
+        options: >-
+          --health-cmd="pg_isready -U app"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=5
+
+      cache:
+        image: redis:8-alpine
+        options: >-
+          --health-cmd="redis-cli ping"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=5
+
+    steps:
+      - uses: actions/checkout@v7
+
+      # Fails if the job does not run the image the matrix asked for
+      - name: Check Node.js version
+        env:
+          EXPECTED: ${{ matrix.node }}
+        run: |
+          actual=$(node -p 'process.versions.node.split(".")[0]')
+          echo "Expected $EXPECTED, got $actual"
+          test "$actual" = "$EXPECTED"
+
+      - name: Install psql
+        run: apt-get update && apt-get install -y postgresql-client
+
+      - name: Init database
+        run: psql -h db -U app -d myapp_test -v ON_ERROR_STOP=1 -f src/schema.sql
+        env:
+          PGPASSWORD: secret
+
+      - run: npm ci
+
+      - name: Run tests
+        run: npm test
+        env:
+          DATABASE_URL: postgresql://app:secret@db:5432/myapp_test
+          REDIS_URL: redis://cache:6379
+
+      - name: Summary
+        if: always()
+        run: |
+          echo "## Node ${{ matrix.node }}: ${{ job.status }}" >> "$GITHUB_STEP_SUMMARY"
+          echo "- $(node --version), $(grep PRETTY_NAME /etc/os-release)" >> "$GITHUB_STEP_SUMMARY"
